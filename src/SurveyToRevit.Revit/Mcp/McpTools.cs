@@ -103,6 +103,17 @@ public static class McpTools
             "The text of the newest saved report: analysis, build, overlay, score or error. For detail the summaries leave out.",
             Schema("\"kind\":{\"type\":\"string\",\"enum\":[\"analysis\",\"build\",\"overlay\",\"score\",\"error\"]}," +
                    "\"max_chars\":{\"type\":\"integer\",\"description\":\"default 6000\"},\"from\":{\"type\":\"integer\",\"description\":\"Start at this character, to read on\"}", "kind"), "background"],
+        ["survey_pdf_to_dwg",
+            "0.33.69: turn a vector PDF drawing (planning elevation, plan or section exported from CAD) into a DWG at true size (mm), so it can be read like a survey DWG " +
+            "(survey_analyze, the hub's dwg_read, elevation_index, cad_overlay). info: true first: page size, rotation, scale notes ('1:100', '@ A1') and words with sheet " +
+            "positions (sheet mm, origin bottom-left, page as displayed). Then scale (100 for 1:100) or calibrate {a:[x,y], b:[x,y], distance_mm} (two sheet points a known " +
+            "real distance apart: needed when the PDF was printed to fit); origin {sheet:[x,y], real:[x,y]}; crop [x1,y1,x2,y2] sheet mm. Lines on layers by colour and pen " +
+            "width (PDF_RRGGBB_w), words on PDF_TEXT. Writes to out (default a 'PDF to DWG' folder beside the PDF); never overwrites. Check a known size afterwards.",
+            Schema("\"path\":{\"type\":\"string\",\"description\":\"The PDF\"},\"page\":{\"type\":\"integer\"},\"info\":{\"type\":\"boolean\"},\"contains\":{\"type\":\"string\",\"description\":\"With info: only words containing this\"}," +
+                   "\"scale\":{\"type\":\"number\",\"description\":\"Scale denominator (default 100)\"}," +
+                   "\"calibrate\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"b\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"distance_mm\":{\"type\":\"number\"}}}," +
+                   "\"origin\":{\"type\":\"object\",\"properties\":{\"sheet\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"real\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}}}}," +
+                   "\"crop\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"fills\":{\"type\":\"boolean\"},\"text\":{\"type\":\"boolean\"},\"out\":{\"type\":\"string\",\"description\":\"Output .dwg or .dxf\"}", "path"), "background"],
     ];
 
     static readonly string[] OptionNames =
@@ -166,9 +177,42 @@ public static class McpTools
             "survey_report" => Report(a),
             "survey_reading" => Reading(a),
             "survey_layer_roles" => LayerRoles(a),
+            "survey_pdf_to_dwg" => PdfToDwg(a),
             _ => throw new ArgumentException($"Survey to Revit has no tool called {name}."),
         };
         return result.ToJsonString();
+    }
+
+    /// <summary>A vector PDF drawing to a DWG at true size (Core's PdfDrawing, the same file as the hub's).</summary>
+    static JsonNode PdfToDwg(JsonElement a)
+    {
+        string pdf = Str(a, "path") ?? throw new ArgumentException("\"path\" is needed.");
+        if (!File.Exists(pdf)) throw new ArgumentException("No such file: " + pdf);
+        int page = Int(a, "page", 1);
+        if (Flag(a, "info") == true)
+            return JsonSerializer.SerializeToNode(PdfDrawing.Info(pdf, page, Str(a, "contains")))!;
+        (double, double)? P(JsonElement o, string key) =>
+            o.ValueKind == JsonValueKind.Object && o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array && v.GetArrayLength() >= 2
+                ? (v[0].GetDouble(), v[1].GetDouble()) : null;
+        var opt = new PdfDrawingOptions
+        {
+            Page = page, Scale = Num(a, "scale") ?? 100, Fills = Flag(a, "fills") == true, Text = Flag(a, "text") != false,
+            Crop = Numbers(a, "crop") is { Length: 4 } c ? c : null,
+        };
+        if (a.TryGetProperty("calibrate", out var cal)) { opt.CalA = P(cal, "a"); opt.CalB = P(cal, "b"); opt.CalDistanceMm = Num(cal, "distance_mm"); }
+        if (a.TryGetProperty("origin", out var org)) { opt.OriginSheet = P(org, "sheet"); opt.OriginReal = P(org, "real"); }
+        string outPath = Str(a, "out") ?? Path.Combine(Path.GetDirectoryName(pdf)!, "PDF to DWG",
+            Path.GetFileNameWithoutExtension(pdf) + (page > 1 ? $" p{page}" : "") + ".dwg");
+        var r = PdfDrawing.Convert(pdf, outPath, opt);
+        return new JsonObject
+        {
+            ["output"] = r.Output, ["format"] = r.Format, ["sheetMm"] = new JsonArray(r.SheetWidthMm, r.SheetHeightMm), ["rotation"] = r.Rotation,
+            ["scale"] = $"1:{r.MmPerSheetMm:0.###}", ["lines"] = r.Lines, ["texts"] = r.Texts, ["skippedFills"] = r.SkippedFills, ["duplicates"] = r.Duplicates,
+            ["extentsMm"] = r.ExtentsMm == null ? null : new JsonArray(r.ExtentsMm.Select(v => (JsonNode?)v).ToArray()),
+            ["layers"] = new JsonObject(r.Layers.OrderByDescending(kv => kv.Value).Take(20).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
+            ["notes"] = new JsonArray(r.Notes.Select(n => (JsonNode?)n).ToArray()),
+            ["next"] = "Check a known size (a bay, a floor height) in the DWG, then read it like a survey drawing.",
+        };
     }
 
     // ---------- arguments ----------

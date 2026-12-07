@@ -1,4 +1,4 @@
-# Installs the Survey to Revit add-in for Revit 2025, for the current Windows user only.
+﻿# Installs the Survey to Revit add-in for Revit 2025, for the current Windows user only.
 # No admin rights needed: everything goes under %AppData%. Easiest: double-click install.cmd.
 # - In the release zip: copies the ready-built files next to this script.
 # - In the source folder: builds first (needs the .NET 8 SDK).
@@ -39,7 +39,7 @@ function Install-Part($source, $part, $files) {
     $target
 }
 
-$engine = Install-Part $engineSource "engine" @("SurveyToRevit.Revit.dll", "SurveyToRevit.Core.*", "SurveyToRevit.Revit.*", "ACadSharp*", "CSUtilities*")
+$engine = Install-Part $engineSource "engine" @("SurveyToRevit.Revit.dll", "SurveyToRevit.Core.*", "SurveyToRevit.Revit.*", "ACadSharp*", "CSUtilities*", "UglyToad.PdfPig*")
 $launcher = Install-Part $launcherSource "launcher" @("SurveyToRevit.Launcher.dll", "SurveyToRevit.Launcher.*")
 
 # Manifest pointing at the launcher.
